@@ -125,6 +125,24 @@ python rua_arena/harness/external_adapters/run_rpent_roborsigen.py \
   --out ./eval_outputs/astra_rpent/H03_unfold_basket
 ```
 
+Example running **SEEK** against an unmodified upstream checkout (`${RUA_EXTERNAL_HARNESS_DIR}/SEEK`):
+
+```bash
+export RUA_SEEK_PYTHON=/path/to/seek_policy_env/bin/python
+
+python rua_arena/harness/external_adapters/run_seek_roborsigen.py \
+  --suite manifests/public_v5.json \
+  --task H03_unfold_basket \
+  --subsets Dev,G-Scene,G-Obj,G-Task,G-Instr,G-Emb,G-All \
+  --model gpt-6.3-astra \
+  --reasoning-effort medium \
+  --ssh-host local \
+  --gpu 1 \
+  --out ./eval_outputs/astra_seek/H03_unfold_basket
+```
+
+The adapter writes the robot description it gives SEEK to `robot_profile.json` in every episode directory, and `seek_result.json` records why the episode ended (`complete`, `blocked`, `step_budget`, `idle` or `error`).
+
 ---
 
 ## 4. Output Directory Structure

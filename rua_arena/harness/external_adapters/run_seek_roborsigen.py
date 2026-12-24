@@ -1,19 +1,17 @@
-"""Official SEEK (arXiv:2611.33915) Campaign Runner for RoboRSI-Gen.
+"""SEEK (arXiv:2611.33915) campaign runner for RoboRSI-Gen.
 
-Executes the 100% NATIVE upstream `ZeyangGuan/SEEK-Agentic-Robot-Manipulation`
-framework (`seek.policy.execution_policy.Model`, SEPP executable mechanism
-programs + PAEB persistent action-effect bank, and `tools.review.review()`
-post-attempt consolidation) bridged directly to RoboRSI-Gen's `agent_env.py`:
-  - Stage 1 (Dev RSI): runs K=2 native SEEK Dev attempts (`dev_wood`, `dev_living`)
-    starting from `empty_memory(task)`. After each attempt, invokes upstream
-    `tools.review.review(memory_root, report)` to consolidate SEPP programs,
-    operations, and lessons into `memory_<k>.json`.
-  - Stage 2 (Freeze & Zero-Shot OOD Transfer): snapshots `memory_<K>.json` to
-    `memory_frozen.json`, sets `SEEK_FREEZE_LEARNING=1` (strictly frozen SEPP +
-    PAEB, zero post-attempt review or cross-episode writes), and evaluates across
-    `Dev`, `G-Scene`, `G-Obj`, `G-Task`, `G-All`.
-  - Fixed base model (`gpt-6.2-sol`, Codex OAuth Responses API, fast OFF) and
-    strictly NO DEPTH / NO GT (calibrated RGB + proprioception only).
+Runs an unmodified checkout of `ZeyangGuan/SEEK-Agentic-Robot-Manipulation` against
+`agent_env.py`. The robot, its frames and its step cost are described to SEEK through
+a robot profile (`SEEK_ROBOT_PROFILE`), and segmentation goes to the shared server:
+  - Stage 1 (Dev practice): up to `--dev-episodes` attempts on `dev_wood` starting from
+    `empty_memory(task)`. An attempt runs exactly like a Stage-2 episode: it ends when SEEK
+    declares the task complete or the step budget is spent. The binary Dev verdict is read
+    once afterwards and handed to the post-attempt review (`tools.review.review`), which
+    writes `memory_<k>.json`.
+  - Stage 2 (frozen transfer): every episode starts from its own read-only copy of
+    `memory_frozen.json` with `SEEK_FREEZE_LEARNING=1`. Procedures may be revised inside an
+    episode (`SEEK_EPISODE_ADAPTATION=1`); nothing is written back.
+  - Calibrated RGB and end-effector state only: no depth, no ground truth.
 """
 
 from __future__ import annotations
@@ -76,15 +74,15 @@ else:
 run_dir = Path(cfg["run_dir"]).resolve()
 run_dir.mkdir(parents=True, exist_ok=True)
 
-# Write SEEK harness.json aligned to official SEEK defaults for RoboRSI-Gen world ee_delta control (RGB-only, no depth)
+# One row is one whole /move here, so the per-row limits cover the workspace instead of a 25 Hz control tick
 harness_cfg = {
     "predict_horizon": 5,
     "execute_horizon": 5,
     "feedback_frames": 1,
     "action_space": "ee_delta",
     "delta_frame": "world",
-    "max_translation_m": 0.35,
-    "max_rotation_rad": 1.0,
+    "max_translation_m": 0.8,
+    "max_rotation_rad": math.pi,
     "max_joint_increment_rad": 0.50,
     "ik_continuity_guard": False,
     "max_action_corrections": 2,
@@ -126,23 +124,19 @@ os.environ["SEEK_RESILIENT_TRANSPORT"] = "1"
 os.environ["SEEK_MEMORY"] = cfg["memory_in"]
 os.environ["SEEK_OUTPUT"] = cfg["memory_out"]
 os.environ["SEEK_EPISODE"] = str(cfg["episode_idx"])
-os.environ["SEEK_SAM_PYTHON"] = sys.executable
-if cfg.get("sam3_url"):
-    os.environ["SEEK_SAM3_URL"] = cfg["sam3_url"]
-    os.environ.pop("SEEK_SAM_FALLBACK", None)
-else:
-    os.environ["SEEK_SAM_FALLBACK"] = "opencv_grabcut"
+os.environ["SEEK_ROBOT_PROFILE"] = str(run_dir / "robot_profile.json")
 if cfg.get("frozen"):
     os.environ["SEEK_FREEZE_LEARNING"] = "1"
     os.environ["SEEK_EPISODE_ADAPTATION"] = "1"  # Official SEEK frozen eval: episode-local adaptation allowed, Dev memory immutable
 else:
     os.environ.pop("SEEK_FREEZE_LEARNING", None)
     os.environ.pop("SEEK_EPISODE_ADAPTATION", None)
-os.environ["SEEK_ROBORSIGEN_TCP"] = "1"
 
+import seek.policy.robot_profile  # Older SEEK checkouts lack it and would ignore SEEK_ROBOT_PROFILE
+from seek.policy import segmentation_client
 from seek.policy.execution_policy import Model, empty_memory
 from seek.policy.execution_receipt import execution_receipt
-from seek.policy.action_feedback import TrackingGuard, tracking_receipt
+from seek.policy.robot_prompt import ARM_WORKSPACE_GUIDANCE
 import tools.review as review_mod
 
 # Ensure initial memory_0.json and profile.json exist (tools/review.py reads profile.json!)
@@ -162,6 +156,22 @@ mem_in = Path(cfg["memory_in"])
 if not mem_in.is_file():
     mem_in.parent.mkdir(parents=True, exist_ok=True)
     mem_in.write_text(json.dumps(empty_memory(cfg["task"]), indent=2), encoding="utf-8")
+
+
+def shared_segmentation(image=None, box=None, text=None, track=None, release_track=None, prompt_mode=None):
+    fields = dict(
+        worker_id=SEGMENTATION_ID, image=image, box=None if box is None else [float(v) for v in box],
+        text=text, track=track, release_track=release_track, prompt_mode=prompt_mode)
+    reply = _http_post(cfg["sam3_url"], "", {k: v for k, v in fields.items() if v is not None}, timeout=120.0)
+    if not isinstance(reply, dict) or reply.get("error"):
+        raise ValueError(f"segmentation failed: {reply}")
+    return reply
+
+
+# SEEK starts its own SAM 3 worker by default; here it uses the segmentation server shared by all harnesses
+SEGMENTATION_ID = os.urandom(8).hex()
+segmentation_client.client.request = shared_segmentation
+segmentation_client.release_track = lambda track_id: shared_segmentation(release_track=track_id)
 
 
 def _http_post(endpoint: str, path: str, body: dict, timeout: float = 300.0) -> dict:
@@ -186,10 +196,67 @@ def _rpy_to_wxyz(rpy_deg) -> list[float]:
     return [float(xyzw[3]), float(xyzw[0]), float(xyzw[1]), float(xyzw[2])]
 
 
+def robot_profile(arms, step_budget, goal_photo):
+    # What SEEK is told about this robot: frames, step cost and gripper commands, but no hardware dimensions.
+    if len(arms) == 1:
+        robot = f"one robot arm (`{arms[0]}`) with a parallel-jaw gripper"
+        idle = "left" if arms[0] == "right" else "right"
+        strategy = (
+            f"Only the {arms[0]} arm exists. The {idle} arm's state is a fixed placeholder: keep its six motion entries "
+            f"at 0 and its gripper at 1. cam_{idle}_wrist is blank. "
+        )
+    else:
+        robot = "two robot arms with parallel-jaw grippers"
+        strategy = ARM_WORKSPACE_GUIDANCE + " "
+    if goal_photo:
+        strategy += (
+            "cam_left_wrist shows the static goal photo of the target layout, not a live camera. Compare it with cam_head; "
+            "never measure in it. "
+        )
+    return {
+        "robot": robot,
+        "frames": (
+            "EE means the point between the fingertips. EE poses use world positions in meters and quaternions [w,x,y,z]. "
+            "The fingers point along local -z, so the identity quaternion is a top-down gripper. "
+        ),
+        "strategy": strategy + "Arm joints are not measured here; ignore their zeros.",
+        "gripper": (
+            "Grippers are binary: a target below 0.5 closes the jaws and keeps squeezing, a target of 0.5 or more opens them fully. "
+            "Keep 0 while holding. gripper_aperture is the measured opening, 1 fully open. "
+            "Neither a target nor an aperture alone confirms grasp success; judge retention from observations."
+        ),
+        "execution": (
+            f"Every row is a completed motion, not a control tick. For each arm in the order {arms}, the arm first moves to its "
+            "target and stops, then its gripper opens or closes if its target changed. The arms do not move at the same time. "
+            "Each arm motion costs one native step and each gripper change costs one; an arm left unchanged costs nothing. "
+            f"The episode allows {step_budget} native steps; ctx.native_steps_used counts them and "
+            "ctx.prediction_budget.remaining_steps is what is left. One row can cross the whole workspace, so reach a "
+            "waypoint in one row and spend rows where new evidence or contact changes the decision. "
+            "A motion that could not be completed still costs its step; controller_event then says what happened and which "
+            "parts of the row were skipped. Small tracking residuals do not prove grasping or completion. "
+        ),
+        "row": "Each action row holds entries for both arms; the host runs the arms one after the other.",
+        "support": "The table surface is z = 0.0 m; this does not apply to an\nobject in a container, held above the table, or resting on another object.\n",
+        "tool": (
+            "ctx.tool_geometry names the finger direction in the observed EE frame, whose origin is the point between the "
+            "fingertips.\nNo gripper dimensions are known: ctx.tool_base_relation is null, and clearance around the fingers "
+            "comes from RGB.\n"
+        ),
+        "tool_geometry": {"frame": "fingertip_center", "finger_direction": [0, 0, -1]},
+        "policy_ends_episode": True,
+    }
+
+
 def _wxyz_to_rpy_deg(wxyz) -> list[float]:
     qw, qx, qy, qz = [float(v) for v in wxyz]
     rpy = Rotation.from_quat([qx, qy, qz, qw]).as_euler("xyz", degrees=True)
     return [float(rpy[0]), float(rpy[1]), float(rpy[2])]
+
+
+MIN_MOVE_M = 5e-4
+MIN_TURN_RAD = 2e-3
+# "blocked" is a joint-space flag that also fires when a loaded hand did reach its target
+ARRIVED_MM = 10.0
 
 
 class RoboRSIGenSeekEnv:
@@ -205,8 +272,8 @@ class RoboRSIGenSeekEnv:
         self.success = False
         self.score = 0.0
         self.last_check = {}
-        self._last_grip_cmd = {"left": 1.0, "right": 1.0}
-        self._arm_max_cm = 8.0
+        self._open = {"left": True, "right": True}
+        self._max_open_cm = {}
 
     def reset(self):
         body = dict(self.reset_body)
@@ -225,30 +292,18 @@ class RoboRSIGenSeekEnv:
             break
         if res.get("error"):
             raise RuntimeError(f"agent_env /reset failed: {res['error']}")
-        base_instr = str(self.instruction_override or res.get("instruction") or "")
+        self.instruction = str(self.instruction_override or res.get("instruction") or "")
         self.arms = list(res.get("arms") or ["right"])
         gp = res.get("goal_photo")
-        self.goal_photo_rgb = _decode_rgb(gp) if isinstance(gp, str) and gp else None
-        notes = []
-        if len(self.arms) == 1:
-            notes.append(
-                f"Embodiment note: SINGLE-ARM robot; ONLY the {self.arms[0]} arm exists and is actuated. "
-                f"Always command {self.arms[0]}_ee_pose / {self.arms[0]}_ee_joint_state; do NOT command the other arm."
-            )
-            if self.goal_photo_rgb is None:
-                notes.append("Camera note: cam_left_wrist is unavailable/blank on this single-arm robot; use cam_head and cam_right_wrist only.")
-        if self.goal_photo_rgb is not None:
-            notes.append(
-                "Reference goal photo note: The static target reference photo is displayed in the cam_left_wrist panel ONLY as a visual goal layout "
-                "(NOT a live robot camera). Compare live cam_head against cam_left_wrist to identify moved objects and target poses; "
-                "NEVER run live camera projection/tracking on cam_left_wrist."
-            )
-        self.instruction = f"{base_instr} [{' '.join(notes)}]" if notes else base_instr
+        self.goal_photo_rgb = _decode_rgb(gp) if isinstance(gp, str) and gp and "left" not in self.arms else None
         self.steps = 0
         self.success = False
         self.score = 0.0
         self.last_check = {}
-        self._last_grip_cmd = {"left": 1.0, "right": 1.0}
+        for arm in self.arms:
+            opening = float(((res.get("state") or {}).get(arm) or {}).get("opening_cm", 8.0))
+            self._max_open_cm[arm] = max(opening, 1.0)
+            self._open[arm] = opening > 1.0
 
     def _arm_state(self, raw_state: dict, arm: str) -> tuple[list[float], float]:
         info = raw_state.get(arm) if isinstance(raw_state.get(arm), dict) else None
@@ -260,7 +315,7 @@ class RoboRSIGenSeekEnv:
         wxyz = _rpy_to_wxyz(rpy)
         pose7 = [float(pos[0]), float(pos[1]), float(pos[2]), *wxyz]
         opening_cm = float(info.get("opening_cm", 8.0))
-        norm = max(0.0, min(1.0, opening_cm / self._arm_max_cm))
+        norm = max(0.0, min(1.0, opening_cm / self._max_open_cm.get(arm, 8.0)))
         return pose7, norm
 
     def get_obs(self) -> dict:
@@ -275,14 +330,11 @@ class RoboRSIGenSeekEnv:
         rw_rgb = _decode_rgb(imgs["right_wrist"]) if "right_wrist" in imgs else front_rgb.copy()
         if "left_wrist" in imgs:
             lw_rgb = _decode_rgb(imgs["left_wrist"])
-            lw_key = "left_wrist"
         elif self.goal_photo_rgb is not None:
             lw_rgb = self.goal_photo_rgb.copy()
-            lw_key = "front"
         else:
             # Single-arm task: NEVER duplicate front_rgb into cam_left_wrist (causes duplicate-view SAM3 ambiguity)!
             lw_rgb = np.zeros_like(front_rgb)
-            lw_key = "front"
 
         def _cal(key: str, rgb_arr: np.ndarray) -> dict:
             v = cam_info.get(key) or {}
@@ -305,14 +357,12 @@ class RoboRSIGenSeekEnv:
         state = {
             "left_ee_pose": l_pose,
             "right_ee_pose": r_pose,
-            "left_ee_joint_state": [float(self._last_grip_cmd["left"])],
-            "right_ee_joint_state": [float(self._last_grip_cmd["right"])],
-            "left_gripper_target": [float(self._last_grip_cmd["left"])],
-            "right_gripper_target": [float(self._last_grip_cmd["right"])],
+            "left_ee_joint_state": [float(self._open["left"])],
+            "right_ee_joint_state": [float(self._open["right"])],
+            "left_gripper_target": [float(self._open["left"])],
+            "right_gripper_target": [float(self._open["right"])],
             "left_gripper_aperture": [float(l_open)],
             "right_gripper_aperture": [float(r_open)],
-            "left_gripper_joint_positions": [float(l_open * 0.04), float(l_open * 0.04)],
-            "right_gripper_joint_positions": [float(r_open * 0.04), float(r_open * 0.04)],
             "left_arm_joint_state": [0.0] * 6,
             "right_arm_joint_state": [0.0] * 6,
         }
@@ -321,74 +371,61 @@ class RoboRSIGenSeekEnv:
             "vision": {
                 "cam_head": {"color": front_rgb, "rgb_calibration": _cal("front", front_rgb)},
                 "cam_left_wrist": (
-                    {"color": lw_rgb, "rgb_calibration": _cal(lw_key, lw_rgb)}
+                    {"color": lw_rgb, "rgb_calibration": _cal("left_wrist", lw_rgb)}
                     if "left_wrist" in imgs
-                    else {"color": lw_rgb, "rgb_calibration": None}
+                    else {"color": lw_rgb}
                 ),
                 "cam_right_wrist": {"color": rw_rgb, "rgb_calibration": _cal("right_wrist", rw_rgb)},
             },
             "state": state,
         }
 
-    def take_action(self, action: dict, prev_state: dict) -> None:
-        server_steps = self.steps
-        acted = False
+    def _command(self, path: str, body: dict) -> tuple[dict, str | None]:
+        # Returns the reply and, if the robot could not do it, the reason.
+        reply = _http_post(self.endpoint, path, body)
+        if not isinstance(reply, dict):
+            raise RuntimeError(f"{path} returned {reply!r}")
+        if "steps_used" not in reply:
+            # An unreachable target raises inside agent_env: the caller only sees internal_server_error, the step is charged.
+            ping = _http_post(self.endpoint, "/ping", {})
+            if not ping.get("ok"):
+                raise RuntimeError(f"{path} failed and the simulator does not answer: {reply}")
+            reply["steps_used"] = ping["steps_used"]
+        self.steps = int(reply["steps_used"])
+        error = reply.get("error")
+        if error == "internal_server_error":
+            error = "no reachable solution for this target; the arm did not complete the motion"
+        return reply, error
+
+    def take_action(self, action: dict, before: dict) -> dict | None:
+        # Runs one SEEK row. Returns a controller event when the robot did not do what the row asked for.
+        parts = []
         for arm in self.arms:
+            target = [float(v) for v in action[f"{arm}_ee_pose"]]
+            held = [float(v) for v in before[f"{arm}_ee_pose"]]
+            turn = Rotation.from_quat([*target[4:], target[3]]) * Rotation.from_quat([*held[4:], held[3]]).inv()
+            if math.dist(target[:3], held[:3]) > MIN_MOVE_M or turn.magnitude() > MIN_TURN_RAD:
+                roll, pitch, yaw = _wxyz_to_rpy_deg(target[3:7])
+                parts.append((arm, "move", "/move", dict(
+                    arm=arm, x=target[0], y=target[1], z=target[2], roll=roll, pitch=pitch, yaw=yaw)))
+            want_open = float(action[f"{arm}_ee_joint_state"][0]) >= 0.5
+            if want_open != self._open[arm]:
+                parts.append((arm, "gripper", "/gripper", dict(arm=arm, command="open" if want_open else "close")))
+        for index, (arm, name, path, body) in enumerate(parts):
+            skipped = [f"{a} {n}" for a, n, _, _ in parts[index + 1:]]
             if self.steps >= self.step_lim:
-                break
-            pose_key = f"{arm}_ee_pose"
-            grip_key = f"{arm}_ee_joint_state"
-            if pose_key in action:
-                tgt = [float(v) for v in action[pose_key]]
-                prev = [float(v) for v in prev_state[pose_key]]
-                dist = math.dist(tgt[:3], prev[:3])
-                rpy = _wxyz_to_rpy_deg(tgt[3:7])
-                prev_rpy = _wxyz_to_rpy_deg(prev[3:7])
-                ang_diff = max(abs(a - b) for a, b in zip(rpy, prev_rpy))
-                if dist > 0.004 or ang_diff > 3.0:
-                    mres = _http_post(self.endpoint, "/move", {
-                        "arm": arm,
-                        "x": tgt[0], "y": tgt[1], "z": max(0.0, tgt[2]),
-                        "roll": rpy[0], "pitch": rpy[1], "yaw": rpy[2],
-                        "speed": 0.25,
-                    })
-                    if not isinstance(mres, dict):
-                        raise RuntimeError(f"sim_move_error: {mres}")
-                    if mres.get("error"):
-                        err_s = str(mres.get("error"))
-                        if any(k in err_s.lower() for k in ("unreachable", "no ik", "workspace", "limit", "collision", "out of bounds", "step budget", "budget")):
-                            if "steps_used" in mres:
-                                server_steps = max(server_steps, int(mres["steps_used"]))
-                            else:
-                                server_steps += 1
-                            self.steps = server_steps
-                            acted = True
-                            if self.steps >= self.step_lim:
-                                break
-                            continue
-                        raise RuntimeError(f"sim_move_error: {mres}")
-                    acted = True
-                    server_steps = max(server_steps + 1, int(mres.get("steps_used", server_steps + 1)))
-                    self.steps = server_steps
-                    if self.steps >= self.step_lim:
-                        break
-            if grip_key in action and self.steps < self.step_lim:
-                gval = float(action[grip_key][0]) if isinstance(action[grip_key], (list, tuple, np.ndarray)) else float(action[grip_key])
-                prev_g = self._last_grip_cmd[arm]
-                if (gval < 0.45 and prev_g >= 0.45) or (gval >= 0.55 and prev_g < 0.55):
-                    cmd = "close" if gval < 0.5 else "open"
-                    gres = _http_post(self.endpoint, "/gripper", {"arm": arm, "command": cmd})
-                    if not isinstance(gres, dict) or gres.get("error"):
-                        raise RuntimeError(f"sim_gripper_error: {gres}")
-                    acted = True
-                    server_steps = max(server_steps + 1, int(gres.get("steps_used", server_steps + 1)))
-                    self.steps = server_steps
-                self._last_grip_cmd[arm] = gval
-        if not acted:
-            # Do NOT fabricate server control steps on no-op actions; rollout turn guard enforces termination
-            pass
-        if not self.frozen:
-            self._refresh_check(force_host=True)
+                return dict(type="step_budget_reached", skipped=[f"{arm} {name}", *skipped],
+                            reason="The native step budget ended inside this row.")
+            reply, error = self._command(path, body)
+            if error:
+                return dict(type="command_failed", arm=arm, command=name, reason=str(error)[:200], skipped=skipped)
+            if name == "gripper":
+                self._open[arm] = body["command"] == "open"
+            elif reply.get("note") or (reply.get("blocked") and float(reply.get("track_err_mm", "inf")) > ARRIVED_MM):
+                return dict(type="motion_incomplete", arm=arm, command=name, skipped=skipped,
+                            track_err_mm=reply.get("track_err_mm"),
+                            reason=reply.get("note") or "The arm stopped short of the target, usually because of contact.")
+        return None
 
     def _refresh_check(self, force_host: bool = False) -> None:
         if force_host:
@@ -406,9 +443,7 @@ class RoboRSIGenSeekEnv:
             pass
 
     def is_episode_end(self) -> bool:
-        if self.frozen:
-            return self.steps >= self.step_lim
-        return self.success or self.steps >= self.step_lim
+        return self.steps >= self.step_lim
 
 
 t0 = time.time()
@@ -418,9 +453,18 @@ env = RoboRSIGenSeekEnv(
     int(cfg["step_budget"]),
     cfg.get("instruction"),
 )
-env.frozen = bool(cfg.get("frozen", False))
 env.host_secret = str(cfg.get("host_secret") or "")
 env.reset()
+Path(os.environ["SEEK_ROBOT_PROFILE"]).write_text(
+    json.dumps(robot_profile(env.arms, env.step_lim, env.goal_photo_rgb is not None), indent=2), encoding="utf-8")
+
+# SEEK takes the task text from this configuration file
+harness_cfg.update(
+    official_task_prompt=env.instruction,
+    official_task_documentation_version="roborsigen-v5.7",
+    official_task_documentation_source="RoboRSI-Gen runtime reset instruction",
+)
+harness_path.write_text(json.dumps(harness_cfg, indent=2), encoding="utf-8")
 
 model = Model({
     "policy_name": "SEEK",
@@ -431,9 +475,6 @@ model = Model({
     "action_type": "ee",
     "max_chunk": 5,
     "reasoning_effort": cfg.get("reasoning_effort", "medium"),
-    "official_task_prompt": str(env.instruction or cfg.get("instruction") or ""),
-    "official_task_documentation_version": "roborsigen-v5.7",
-    "official_task_documentation_source": "RoboRSI-Gen runtime reset instruction",
 })
 model.reset()
 
@@ -444,6 +485,7 @@ head_cal = obs["vision"]["cam_head"]["rgb_calibration"]
 obs["model_meta"] = {
     "step": step,
     "max_episode_steps": env.step_lim,
+    "native_steps_used": env.steps,
     "motion_query_available": False,
     "tracking_guard_enabled": True,
     "head_calibration_context": {
@@ -455,70 +497,46 @@ obs["model_meta"] = {
 }
 model.update_obs(obs)
 
-max_turns_lim = int(cfg.get("max_turns", 36))
-turns_used = 0
-consec_zero_act = 0
+MAX_IDLE_ROWS = 6
+idle_rows = 0
+end_reason = "step_budget"
+policy_outcome = None
 try:
-    while not env.is_episode_end() and turns_used < max_turns_lim:
-        turns_used += 1
-        steps_before_turn = int(env.steps)
-        actions = model.get_action()
-        reference = None
-        if isinstance(actions, dict):
-            kind = actions.get("kind")
-            if kind == "episode_outcome":
-                break
-            if kind in ("planned_action", "probed_action"):
-                if kind == "planned_action":
-                    reference = deepcopy(actions.get("reference"))
-                actions = [actions["action"]]
-            else:
-                raise RuntimeError(f"Unexpected SEEK policy response kind: {kind}")
-
-        tracking = TrackingGuard() if reference is None else None
-        for idx, act in enumerate(actions):
-            if env.is_episode_end():
-                break
-            before = deepcopy(obs["state"])
-            env.take_action(act, before)
-            step += 1
-            obs = env.get_obs()
-            plain_act = {k: np.asarray(v).tolist() for k, v in act.items()}
-            obs["model_meta"] = {
-                "step": step,
-                "max_episode_steps": env.step_lim,
-                "executed_action": plain_act,
-                "motion_query_available": False,
-                "tracking_guard_enabled": True,
-                "commanded_grippers": {arm: float(plain_act[f"{arm}_ee_joint_state"][0]) for arm in ("left", "right") if f"{arm}_ee_joint_state" in plain_act},
-            }
-            interrupted = tracking is not None and tracking.observe(tracking_receipt(act, obs["state"]))
-            if interrupted:
-                obs["model_meta"]["controller_event"] = {
-                    "type": "chunk_interrupted_tracking_error",
-                    "discarded_commands": len(actions) - idx - 1,
-                    "reason": "Two consecutive large arm target residuals; reobserve and replan.",
-                }
-            if reference is not None:
-                obs["model_meta"]["execution_receipt"] = execution_receipt(
-                    reference, step, plain_act, before, obs["state"], None,
-                    obs["model_meta"].get("controller_event"),
-                )
-            fb = model.update_obs(obs)
-            if interrupted or (isinstance(fb, dict) and fb.get("stop_chunk") is True):
-                break
-        if int(env.steps) == steps_before_turn:
-            consec_zero_act += 1
-            if actions and consec_zero_act >= 4:
-                # Deliberate zero-delta hold (e.g. phase=hold_settled): terminate cleanly for final /check
-                break
-            if consec_zero_act >= 6:
-                err = "seek_no_action_stall"
-                break
-        else:
-            consec_zero_act = 0
+    while not env.is_episode_end():
+        packet = model.get_action()
+        kind = packet.get("kind") if isinstance(packet, dict) else None
+        if kind == "episode_outcome":
+            policy_outcome = packet
+            end_reason = str(packet.get("termination"))
+            break
+        if kind != "planned_action":
+            raise RuntimeError(f"Unexpected SEEK policy response kind: {kind}")
+        action, before, steps_before = packet["action"], deepcopy(obs["state"]), env.steps
+        event = env.take_action(action, before)
+        step += 1
+        obs = env.get_obs()
+        plain_act = {k: np.asarray(v).tolist() for k, v in action.items()}
+        obs["model_meta"] = {
+            "step": step,
+            "max_episode_steps": env.step_lim,
+            "native_steps_used": env.steps,
+            "executed_action": plain_act,
+            "motion_query_available": False,
+            "tracking_guard_enabled": True,
+            "commanded_grippers": {arm: float(plain_act[f"{arm}_ee_joint_state"][0]) for arm in ("left", "right")},
+            "execution_receipt": execution_receipt(
+                deepcopy(packet["reference"]), step, plain_act, before, obs["state"], None, event),
+        }
+        if event is not None:
+            obs["model_meta"]["controller_event"] = event
+        model.update_obs(obs)
+        idle_rows = idle_rows + 1 if env.steps == steps_before else 0
+        if idle_rows >= MAX_IDLE_ROWS:
+            end_reason = "idle"
+            break
 except Exception as exc:
     err = f"{type(exc).__name__}: {str(exc)[:300]}"
+    end_reason = "error"
 finally:
     try:
         model.finalize()
@@ -532,6 +550,8 @@ verdict_ok = bool(isinstance(env.last_check, dict) and not env.last_check.get("e
 if not verdict_ok and not err:
     err = f"host_check_failed: {env.last_check.get('error') if isinstance(env.last_check, dict) else env.last_check}"
 wall_s = round(time.time() - t0, 1)
+_requests_log = Path(model.episode_dir) / "requests.jsonl"
+model_requests = len(_requests_log.read_text(encoding="utf-8").splitlines()) if _requests_log.is_file() else 0
 
 # Post-attempt SEEK consolidation review (Dev RSI phase only!)
 review_outcome = None
@@ -541,31 +561,30 @@ if cfg.get("run_review") and not cfg.get("frozen"):
         mem_path = Path(cfg["memory_root"]) / f"memory_{ep_num}.json"
         # Strict anti-leak: expose ONLY binary task_complete (0.0 or 100.0), NEVER privileged partial subgoal score!
         bin_score = 100.0 if env.success else 0.0
+        report = {
+            "episode": ep_num,
+            "layout": int(cfg["seed"]),
+            "success": bool(env.success),
+            "score": bin_score,
+            "final_step": step,
+            "native_steps_used": int(env.steps),
+            "all_model_requests": model_requests,
+            "execution_sources": dict(model.seek_sources),
+            "policy_outcome": policy_outcome,
+            "end_reason": end_reason,
+            "trace": str(model.episode_dir),
+            "error": err,
+        }
         if mem_path.is_file():
             mdata = json.loads(mem_path.read_text(encoding="utf-8"))
             eps_list = list(mdata.get("episodes") or [])
-            ep_entry = {
-                "episode": ep_num,
-                "task": cfg["task"],
-                "seed": int(cfg["seed"]),
-                "success": bool(env.success),
-                "score": bin_score,
-                "steps": int(env.steps),
-            }
+            ep_entry = {key: report[key] for key in (
+                "episode", "layout", "success", "score", "final_step", "native_steps_used",
+                "all_model_requests", "execution_sources", "policy_outcome", "end_reason")}
             eps_list = [x for x in eps_list if not (isinstance(x, dict) and x.get("episode") == ep_num)]
             eps_list.append(ep_entry)
             mdata["episodes"] = eps_list
             mem_path.write_text(json.dumps(mdata, indent=2), encoding="utf-8")
-        report = {
-            "episode": ep_num,
-            "task": cfg["task"],
-            "seed": int(cfg["seed"]),
-            "success": bool(env.success),
-            "score": bin_score,
-            "steps": int(env.steps),
-            "trace": str(model.episode_dir),
-            "error": err,
-        }
         # Ensure post-attempt consolidation review always has dedicated request headroom even if rollout hit max_model_requests
         rb_path = Path(model.episode_dir) / "model_request_budget.json"
         if rb_path.is_file():
@@ -586,9 +605,10 @@ result = {
     "success": bool(env.success),
     "score": float(env.score),
     "steps": int(env.steps),
+    "end_reason": end_reason,
     "verdict_ok": verdict_ok,
     "wall_seconds": wall_s,
-    "model_requests": int(getattr(model, "request_count", 0)),
+    "model_requests": model_requests,
     "trace_dir": str(model.episode_dir),
     "review": review_outcome,
     "error": err,
@@ -708,6 +728,8 @@ def _run_seek_episode(
         worker_env["NO_PROXY"] = "127.0.0.1,localhost"
         worker_env["no_proxy"] = "127.0.0.1,localhost"
     t0 = time.time()
+    # The episode has its own ceiling (max_seconds); the rest is start-up, settling and, in Stage 1, the review.
+    worker_timeout_s = timeout_s + (1800 if run_review else 420)
     import tempfile as _tf_sk
     _sk_wf_fd, _sk_wf_path = _tf_sk.mkstemp(prefix="rg_sk_worker_", suffix=".py", dir="/tmp")
     os.fchmod(_sk_wf_fd, 0o700)
@@ -720,13 +742,13 @@ def _run_seek_episode(
             input=json.dumps(cfg),
             cwd=str(SEEK_RUNTIME),
             env=worker_env,
-            timeout=timeout_s + 420,
+            timeout=worker_timeout_s,
         )
         (run_dir / "worker_stdout.log").write_text(_sk_out[-15000:], encoding="utf-8")
         (run_dir / "worker_stderr.log").write_text(_sk_err[-15000:], encoding="utf-8")
         if _sk_to:
             rc = -9
-            err_tail = f"worker subprocess timeout after {timeout_s + 420}s"
+            err_tail = f"worker subprocess timeout after {worker_timeout_s}s"
         else:
             err_tail = (_sk_err or _sk_out)[-300:]
     finally:
@@ -749,11 +771,11 @@ def _run_seek_episode(
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Run 100% native official SEEK (arXiv:2611.33915) on RoboRSI-Gen")
+    ap = argparse.ArgumentParser(description="Run SEEK (arXiv:2611.33915) on RoboRSI-Gen")
     ap.add_argument("--task", required=True)
     ap.add_argument("--suite", required=True)
     ap.add_argument("--subsets", default="Dev,G-Scene,G-Obj,G-Task,G-All")
-    ap.add_argument("--dev-episodes", type=int, default=2)
+    ap.add_argument("--dev-episodes", type=int, default=6)
     ap.add_argument("--max-per-subset", type=int, default=1)
     ap.add_argument("--robot", default="franka")
     ap.add_argument("--gpu", type=int, default=4)
@@ -762,7 +784,7 @@ def main() -> None:
     ap.add_argument("--model", default="gpt-6.2-sol")
     ap.add_argument("--reasoning-effort", default="medium")
     ap.add_argument("--step-budget", type=int, default=35)
-    ap.add_argument("--timeout-s", type=int, default=1800)
+    ap.add_argument("--timeout-s", type=int, default=720, help="Wall-clock ceiling per episode (720 s for GPT-6.3 Astra)")
     ap.add_argument("--frozen-memory", default="", help="Optional pre-frozen SEEK memory_k.json (skip Dev RSI)")
     ap.add_argument("--skip-existing", action="store_true")
     args = ap.parse_args()
@@ -789,7 +811,7 @@ def main() -> None:
     sim.start()
     endpoint = f"http://127.0.0.1:{sim.port}"
     sam3_url = f"http://127.0.0.1:{sim.sam3_port}/seek_segment"
-    print(f"[SEEK] Real N3 SAM 3.1 wired at {sam3_url}", flush=True)
+    print(f"[SEEK] Segmentation server: {sam3_url}", flush=True)
     try:
         mem_root = out_dir / "seek_memory"
         mem_root.mkdir(parents=True, exist_ok=True)
@@ -858,7 +880,7 @@ def main() -> None:
                 rev_st = (res.get("review") or {}).get("outcome", {}).get("decision") if isinstance(res.get("review"), dict) else None
                 print(
                     f"  [SEEK Dev Attempt {k} ({sc})] ok={res.get('success')} score={res.get('score')} "
-                    f"steps={res.get('steps')} reqs={res.get('model_requests')} review={rev_st} "
+                    f"steps={res.get('steps')} reqs={res.get('model_requests')} end={res.get('end_reason')} review={rev_st} "
                     f"({res.get('wall_seconds')}s) err={str(res.get('error', ''))[:80]}",
                     flush=True,
                 )
@@ -967,7 +989,7 @@ def main() -> None:
                 append_jsonl(results_jsonl, rec)
                 print(
                     f"  [SEEK Eval {subset} {k} ({item['scene']}/{item['variant']})] "
-                    f"ok={rec.success} score={rec.score} steps={rec.steps} reqs={res.get('model_requests')} "
+                    f"ok={rec.success} score={rec.score} steps={rec.steps} reqs={res.get('model_requests')} end={res.get('end_reason')} "
                     f"({rec.wall_seconds}s) {rec.error[:80]}",
                     flush=True,
                 )
