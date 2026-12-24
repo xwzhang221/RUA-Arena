@@ -63,7 +63,7 @@ rua-arena = "rua_arena.cli:main"
 include = ["rua_arena*"]
 
 [tool.setuptools.package-data]
-"rua_arena.sim" = ["descriptors/*.yaml"]
+"rua_arena.sim" = ["descriptors/*.yaml", "reach/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

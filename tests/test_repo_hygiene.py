@@ -54,3 +54,19 @@ def test_no_hardcoded_personal_paths_or_secrets() -> None:
                 if rx.search(line):
                     violations.append(f"{p.relative_to(REPO_ROOT)}:{lineno}: {desc} -> {line.strip()[:100]}")
     assert not violations, "Repository hygiene violations found:\n" + "\n".join(violations[:20])
+
+
+def test_sim_reach_and_descriptors_present() -> None:
+    import json
+
+    sim_dir = REPO_ROOT / "rua_arena" / "sim"
+    for name in ("franka", "ur5e", "x5", "yam"):
+        assert (sim_dir / "descriptors" / f"{name}_descriptor.yaml").is_file(), f"Missing descriptor for {name}"
+        rf = sim_dir / "reach" / f"{name}.json"
+        assert rf.is_file(), f"Missing reach grid: {rf}"
+        data = json.loads(rf.read_text(encoding="utf-8"))
+        assert "xs" in data and "ys" in data and "arms" in data
+    for extra in ("footprints.json", "table_extents.json"):
+        ef = sim_dir / "reach" / extra
+        assert ef.is_file(), f"Missing reach file: {ef}"
+        assert isinstance(json.loads(ef.read_text(encoding="utf-8")), dict)

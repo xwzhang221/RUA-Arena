@@ -61,7 +61,7 @@ Key environment variables resolved by [`rua_arena/config.py`](../rua_arena/confi
 
 ## 4. Download & Configure Simulation Assets
 
-The portable OpenUSD simulation asset bundle (~16 GB, 6,151 files covering all 4 robots, 8 scenes, 100 tabletop objects, articulated rule-shift containers, and HDRI lighting) is hosted publicly on Hugging Face at [**XingwuZhang/RUA-Arena-Assets**](https://huggingface.co/datasets/XingwuZhang/RUA-Arena-Assets):
+The portable OpenUSD simulation asset bundle (~16 GB, 6,166 files covering all 4 robots, 8 scenes, 100 tabletop objects, RoboDojo rigid tools/drinkware, articulated rule-shift containers, and HDRI lighting) is hosted publicly on Hugging Face at [**XingwuZhang/RUA-Arena-Assets**](https://huggingface.co/datasets/XingwuZhang/RUA-Arena-Assets):
 
 ```bash
 pip install -U huggingface_hub

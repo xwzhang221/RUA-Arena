@@ -585,7 +585,7 @@ rua-arena info</code></pre>
 <p>Edit <code>.env</code> to set <code>RUA_ASSETS_ROOT</code>, <code>RUA_ISAAC_PYTHON</code>, and optional model/harness paths. See <a href="#usage/configurations">Configurations</a> for all supported variables.</p>
 
 <h2>4. Download &amp; configure simulation assets</h2>
-<p>The portable OpenUSD simulation asset bundle (~16 GB, 6,151 files covering all 4 robots, 8 scenes, 100 tabletop objects, articulated containers, and HDRI maps) is hosted publicly on Hugging Face at <a href="https://huggingface.co/datasets/XingwuZhang/RUA-Arena-Assets" target="_blank" rel="noopener">XingwuZhang/RUA-Arena-Assets</a>:</p>
+<p>The portable OpenUSD simulation asset bundle (~16 GB, 6,166 files covering all 4 robots, 8 scenes, 100 tabletop objects, RoboDojo rigid tools/drinkware, articulated containers, and HDRI maps) is hosted publicly on Hugging Face at <a href="https://huggingface.co/datasets/XingwuZhang/RUA-Arena-Assets" target="_blank" rel="noopener">XingwuZhang/RUA-Arena-Assets</a>:</p>
 <pre><code>pip install -U huggingface_hub
 hf download XingwuZhang/RUA-Arena-Assets --repo-type dataset --local-dir ./rua_assets
 export RUA_ASSETS_ROOT=\$(pwd)/rua_assets</code></pre>
@@ -1073,7 +1073,7 @@ mkdir -p "$OPTIX_CACHE_PATH"</code></pre>
 <h2>3. Raw pass rejected by ProcessMonitor</h2>
 <p>Inspect <code>result.json</code> fields <code>process_violations</code> and <code>strict_failed</code>. Common causes:</p>
 <ul>
-  <li><code>gripper_inside_carcass</code> / <code>gripper_not_clear_movable</code>: call <code>/park</code> or retract the gripper clear of cabinet doors/drawers before terminating.</li>
+  <li><code>gripper_inside_carcass</code> / <code>gripper_not_clear_movable</code> / <code>gripper_clear</code>: release all held objects or containers and call <code>/park</code> (or retract clear) before ending an episode. All 30 tasks enforce <code>es.gripper_clear(...)</code> at final <code>/check</code> — including the dustpan in <code>D33_bimanual_sweep_dustpan</code> — to verify that the goal configuration rests stably without being held or propped up by the fingers.</li>
   <li><code>fixture_xy_drift</code> / <code>fixture_yaw_spin</code>: reduce approach speed or lower compliance stiffness (<code>/set_compliance</code>) to avoid dragging heavy bases.</li>
   <li><code>D33_debris_hand_lifted_too_high</code>: sweep debris along the table surface into the dustpan rather than picking cubes by hand.</li>
 </ul>
