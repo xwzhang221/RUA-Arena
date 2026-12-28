@@ -1,0 +1,66 @@
+{
+  "schema_version": "1.0",
+  "submissions": [
+    {
+      "id": "uni-mapx-arena-neon-20261228",
+      "track": "Track B",
+      "harness": "Uni-MapX-Arena",
+      "author": "zhaolin-Sun-AI",
+      "repo_url": "https://github.com/zhaolin-Sun-AI/Uni-MapX-Arena",
+      "repo_commit": "35e68063bdb385cea8c817eea6b0328df628b648",
+      "adapter_pr": "https://github.com/xwzhang221/RUA-Arena/pull/6",
+      "submission_issue": "https://github.com/xwzhang221/RUA-Arena/issues/7",
+      "verification_bundle_url": "https://github.com/zhaolin-Sun-AI/Uni-MapX-Arena/releases/download/neon-20261228c/verification.tar.gz",
+      "verification_bundle_sha256": "51693043506ef546b7803f9ee5448b2434f09e1e069d51c57c5e0cdec569e0bf",
+      "backbone": "gemini-4-neon-medium",
+      "reasoning_effort": "medium",
+      "visual_input": "Custom RGB-Only (DA3-GIANT + SAM 3)",
+      "audited_at": "2026-12-28",
+      "audit_status": "PASS",
+      "canonical_cells": 210,
+      "passing_audited": 131,
+      "metrics": {
+        "dev_sr": 63.33,
+        "ood_macro_sr": 62.22,
+        "ood_score": 69.72,
+        "gap_pp": 1.11,
+        "retention_pct": 98.2,
+        "delta_rsi_pp": 37.78,
+        "single_ood_sr": 50.0,
+        "dual_ood_sr": 74.44,
+        "ood_180": {
+          "at_sr_300": 22.4,
+          "at_sr_600": 41.03,
+          "time_spl": 46.74,
+          "sr_at_300s": 52.22,
+          "mean_wall_seconds": 280.0,
+          "pass_wall_seconds": 208.3,
+          "tts_seconds": 450
+        },
+        "all_210": {
+          "sr": 62.38,
+          "at_sr_300": 24.6,
+          "at_sr_600": 42.4,
+          "time_spl": 48.3,
+          "sr_at_180s": 31.4,
+          "sr_at_240s": 42.4,
+          "sr_at_300s": 53.3,
+          "sr_at_450s": 60.5,
+          "mean_wall_seconds": 263.6,
+          "pass_wall_seconds": 195.8,
+          "sec_per_step": 9.8,
+          "tts_seconds": 423
+        },
+        "by_split_sr": {
+          "Dev": 63.33,
+          "G-Scene": 60.0,
+          "G-Obj": 53.33,
+          "G-Task": 73.33,
+          "G-Instr": 66.67,
+          "G-Emb": 63.33,
+          "G-All": 56.67
+        }
+      }
+    }
+  ]
+}

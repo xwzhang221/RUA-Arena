@@ -407,7 +407,7 @@ function inspect() {
 }
 const harnessIcons = {
   zero_shot: 'bot', rpent: 'notebook', enpire: 'python', aspire: 'puzzle',
-  embodiedevo: 'code', roborsi: 'route', seek: 'database'
+  embodiedevo: 'code', roborsi: 'route', seek: 'database', uni_mapx_arena: 'code'
 };
 stages.forEach(button => button.onclick = () => { activeStage = button; inspect(); });
 choices('#harnesses', data.harnesses.map(h => `${cicon(harnessIcons[h.id] || 'bot', 16)}${h.name}`), i => { harness = data.harnesses[i]; inspect(); }, data.harnesses.indexOf(harness));
@@ -895,8 +895,14 @@ function svgMarker(shape, cx, cy, r, color, ring = false) {
 }
 
 const models = Object.entries(data.leaderboard);
-const harnessById = id => data.harnesses.find(h => h.id === id);
-const hLabel = h => `<span class="h-cell">${cicon(harnessIcons[h.id], 15)}${h.name}</span>`;
+const allHarnesses = [...data.harnesses, ...(data.communityHarnesses || [])];
+const harnessById = id => allHarnesses.find(h => h.id === id);
+const hLabel = h => {
+  const nameHtml = h.url
+    ? `<a href="${h.url}" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;text-decoration-color:rgba(0,0,0,.25);text-underline-offset:2px">${h.name}</a>`
+    : h.name;
+  return `<span class="h-cell">${cicon(harnessIcons[h.id] || 'code', 15)}${nameHtml}</span>`;
+};
 const fmtNum = (v, suffix = '', signed = false) => {
   if (v === null || v === undefined) return '—';
   const s = typeof v === 'number' ? (Number.isInteger(v) && suffix === 's' ? v.toLocaleString() : v.toFixed(1)) : v;
@@ -934,7 +940,9 @@ function drawPareto() {
   const [modelKey, model] = models[activeModelIdx];
   const ax = costAxes[activeCostAxis];
   const pts = getFrontierPoints(modelKey).filter(p => p[ax.field] !== null && p[ax.field] !== undefined);
-  const selectedH = data.harnesses[activeParetoHarness];
+  const availHarnesses = pts.map(p => harnessById(p.id)).filter(Boolean);
+  if (activeParetoHarness >= availHarnesses.length) activeParetoHarness = 0;
+  const selectedH = availHarnesses[activeParetoHarness] || data.harnesses[0];
   const plot = $('#pareto-plot');
 
   // Dynamic clean x-axis range per model & metric
@@ -980,6 +988,7 @@ function drawPareto() {
       enpire: [11, 13, 'start'], embodiedevo: [11, -10, 'start'], aspire: [11, 5, 'start'], roborsi: [-12, -10, 'end']
     },
     neon: {
+      uni_mapx_arena: [11, -10, 'start'],
       enpire: [-11, -10, 'end'], roborsi: [-12, -10, 'end'], embodiedevo: [11, -8, 'start'],
       rpent: [-11, 14, 'end'], zero_shot: [-12, -8, 'end'], aspire: [11, 12, 'start'], seek: [-12, 13, 'end']
     },
@@ -1039,17 +1048,17 @@ function drawProfileChart(modelKey) {
   const completed = model.rows.filter(r => r.ood !== null && r.ood !== undefined);
   const shownIds = modelKey === 'gpt63'
     ? ['embodiedevo', 'rpent', 'roborsi', 'zero_shot']
-    : (modelKey === 'neon' ? ['enpire', 'roborsi', 'embodiedevo', 'zero_shot'] : ['embodiedevo', 'zero_shot', 'rpent', 'aspire']);
+    : (modelKey === 'neon' ? ['uni_mapx_arena', 'enpire', 'roborsi', 'embodiedevo'] : ['embodiedevo', 'zero_shot', 'rpent', 'aspire']);
   const shown = shownIds.map(id => completed.find(r => r.id === id)).filter(Boolean);
   const yMax = modelKey === 'luna' ? 10 : 100;
   const yTicks = modelKey === 'luna' ? [0, 2.5, 5, 7.5, 10] : [0, 25, 50, 75, 100];
 
   const legendHtml = shown.map((r, idx) => {
     const h = harnessById(r.id);
-    const lx = 128 + idx * 100;
-    const nm = h.id === 'zero_shot' ? 'Zero-Shot' : h.name;
+    const lx = 112 + idx * 104;
+    const nm = h.id === 'zero_shot' ? 'Zero-Shot' : (h.id === 'uni_mapx_arena' ? 'Uni-MapX' : h.name);
     return `<rect x="${lx}" y="11" width="9" height="9" rx="2" fill="${h.color}"/>
-      <text x="${lx + 13}" y="20" style="font:600 11px var(--sans);fill:var(--ink-2)">${nm}</text>`;
+      <text x="${lx + 13}" y="20" style="font:600 10.5px var(--sans);fill:var(--ink-2)">${nm}</text>`;
   }).join('');
 
   const cols = keys.map((k, i) => {
@@ -1080,25 +1089,32 @@ function drawProfileChart(modelKey) {
     <path class="split-line" d="M119 32V198"/>
     <path class="axis-line" d="M52 42V194H524"/>
     ${cols}
-    <text class="tick" x="288" y="238" text-anchor="middle">${modelKey === 'gpt63' ? 'Scene reaches 83.3%; Compositional (5-in-1) is hardest (10.0–60.0%)' : (modelKey === 'neon' ? 'Neon 30-task full suite (1,470 eps): ENPIRE leads OOD (48.3%) &amp; AT-SR (19.8 OOD / 20.3 all)' : 'GPT-6-Luna (1,470 eps) stalls below 7% across every split')}</text>`;
+    <text class="tick" x="288" y="238" text-anchor="middle">${modelKey === 'gpt63' ? 'Scene reaches 83.3%; Compositional (5-in-1) is hardest (10.0–60.0%)' : (modelKey === 'neon' ? 'Neon 30-task suite: Uni-MapX-Arena (Track B) leads at 62.2% OOD SR; ENPIRE leads paper baselines (48.3%)' : 'GPT-6-Luna (1,470 eps) stalls below 7% across every split')}</text>`;
+}
+
+function rebuildParetoLegend(modelKey) {
+  const pts = getFrontierPoints(modelKey);
+  const hs = pts.map(p => harnessById(p.id)).filter(Boolean);
+  activeParetoHarness = Math.min(activeParetoHarness, Math.max(0, hs.length - 1));
+  choices('#pareto-legend', hs.map(h =>
+    `${markerSvg(h.shape, h.color, 13)}<span>${h.id === 'zero_shot' ? 'Zero-Shot' : h.name}</span>`
+  ), i => {
+    activeParetoHarness = i;
+    drawPareto();
+  }, activeParetoHarness);
+  $$('#pareto-legend button').forEach((button, i) => {
+    button.style.setProperty('--chip-c', hs[i].color);
+    button.onpointerenter = event => {
+      if (event.pointerType === 'mouse' && i !== activeParetoHarness) button.click();
+    };
+  });
 }
 
 choices('#cost-axis', costAxes.map(a => a.label), i => {
   activeCostAxis = i;
   drawPareto();
 });
-choices('#pareto-legend', data.harnesses.map(h =>
-  `${markerSvg(h.shape, h.color, 13)}<span>${h.id === 'zero_shot' ? 'Zero-Shot' : h.name}</span>`
-), i => {
-  activeParetoHarness = i;
-  drawPareto();
-}, activeParetoHarness);
-$$('#pareto-legend button').forEach((button, i) => {
-  button.style.setProperty('--chip-c', data.harnesses[i].color);
-  button.onpointerenter = event => {
-    if (event.pointerType === 'mouse' && i !== activeParetoHarness) button.click();
-  };
-});
+rebuildParetoLegend(models[activeModelIdx][0]);
 
 // Official Provider Brand Marks (Google Gemini & OpenAI emblems, matching RoboWild style)
 let gradientId = 0;
@@ -1180,6 +1196,7 @@ function showBoard(index) {
     modelCards.forEach((c, i) => c.setAttribute('aria-pressed', i === index));
     type = 'main-board';
     status = model.status;
+    rebuildParetoLegend(key);
     drawPareto();
     drawProfileChart(key);
     const best = bestMap(model.rows, mainCols);
@@ -1198,22 +1215,28 @@ function showBoard(index) {
     head = `<tr>${headers(['Harness', ...timeCols.map(c => c.label)])}</tr>`;
     body = rows.map(row => `<tr><th scope="row">${hLabel(harnessById(row.id))}</th>${renderCells(row, timeCols, best)}</tr>`);
   } else if (index === models.length + 1) {
-    // Complete 7-Harness Time-Aware Leaderboard (Full 30-task Gemini 4 Neon, 1,470 eps, sorted by AT-SR(600)!)
+    // Complete Gemini 4 Neon Time-Aware Leaderboard (7 official paper baselines + verified Track B community submissions, sorted by AT-SR(600)!)
     type = 'cost-board';
     const rows = data.leaderboard.neon.rows.slice().sort((a, b) => b.at600 - a.at600);
     const best = bestMap(rows, timeCols);
-    status = 'Complete 7-harness Gemini 4 Neon time-aware leaderboard (30 tasks, 210 all-split eps/harness = 1,470 eps, ranked by AT-SR(600)). ENPIRE leads AT-SR(600) (20.3) and Time-SPL (24.6), EmbodiedEvo leads strict AT-SR(300) (5.3), and RoboRSI collapses from #2 untimed (46.2%) to #5 (8.8 AT-SR, 0.5% @ 300s).';
+    status = 'Gemini 4 Neon time-aware leaderboard (30 tasks, 210 all-split eps/harness, ranked by AT-SR(600)). Uni-MapX-Arena (Track B community) leads AT-SR(600) (42.4) and Time-SPL (48.3) with 263.6s avg wall; among the 7 official paper baselines, ENPIRE leads AT-SR(600) (20.3) and Time-SPL (24.6).';
     head = `<tr>${headers(['Harness', ...timeCols.map(c => c.label)])}</tr>`;
-    body = rows.map(row => `<tr><th scope="row">${hLabel(harnessById(row.id))}</th>${renderCells(row, timeCols, best)}</tr>`);
+    body = rows.map(row => {
+      const tag = row.partialTag ? `<span class="partial-tag">${row.partialTag}</span>` : '';
+      return `<tr><th scope="row">${hLabel(harnessById(row.id))}${tag}</th>${renderCells(row, timeCols, best)}</tr>`;
+    });
   } else if (index === models.length + 2) {
     type = 'arm-board';
     const armCols = models.flatMap(([k]) => [{ key: k + 'S' }, { key: k + 'D' }]);
     const best = bestMap(data.armSplitRows, armCols);
-    status = 'Single-arm vs. bimanual OOD Macro SR (%) across all 30 task families and all 3 completed backbones (15 families = 90 OOD eps each). On both Astra and Neon, Zero-Shot and ASPIRE drop sharply on bimanual tasks while structured code/skill harnesses excel (Astra: EmbodiedEvo 78.9%, RoboRSI 62.2%; Neon: ENPIRE 57.8%, RoboRSI 53.3%).';
+    status = 'Single-arm vs. bimanual OOD Macro SR (%) across all 30 task families (15 families = 90 OOD eps each). On Neon, Uni-MapX-Arena (Track B community) reaches 50.0% single-arm and 74.4% bimanual OOD SR; among official baselines, EmbodiedEvo leads Astra bimanual (78.9%) and ENPIRE leads Neon bimanual (57.8%).';
     head = `<tr><th rowspan="2" scope="col">Harness</th>${models.map(([, m]) =>
       `<th colspan="2" scope="colgroup"><span class="board-tab">${providerBadge(m.provider, true)}${m.label}</span></th>`).join('')}</tr>
       <tr>${headers(models.flatMap(() => ['Single-Arm', 'Bimanual']))}</tr>`;
-    body = data.armSplitRows.map(row => `<tr><th scope="row">${hLabel(harnessById(row.id))}</th>${renderCells(row, armCols, best)}</tr>`);
+    body = data.armSplitRows.map(row => {
+      const tag = row.partialTag ? `<span class="partial-tag">${row.partialTag}</span>` : '';
+      return `<tr><th scope="row">${hLabel(harnessById(row.id))}${tag}</th>${renderCells(row, armCols, best)}</tr>`;
+    });
   } else {
     type = 'ablations';
     status = 'Complete 13 controlled protocol, budget (K=0/2/4/6/10), privileged 3D, Stage-2 isolation, thinking-effort (Low/Med/High), and cross-paradigm RPent ablations on GPT-6.3 Astra (6-domain balanced panel; 546 trajectory-verified episodes, Kendall τ = 0.81 vs. 30-task Astra).';

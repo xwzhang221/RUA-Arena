@@ -585,7 +585,7 @@ rua-arena info</code></pre>
 <p>Edit <code>.env</code> to set <code>RUA_ASSETS_ROOT</code>, <code>RUA_ISAAC_PYTHON</code>, and optional model/harness paths. See <a href="#usage/configurations">Configurations</a> for all supported variables.</p>
 
 <h2>4. Download &amp; configure simulation assets</h2>
-<p>The portable OpenUSD simulation asset bundle (~16 GB, 6,166 files covering all 4 robots, 8 scenes, 100 tabletop objects, RoboDojo rigid tools/drinkware, articulated containers, and HDRI maps) is hosted publicly on Hugging Face at <a href="https://huggingface.co/datasets/XingwuZhang/RUA-Arena-Assets" target="_blank" rel="noopener">XingwuZhang/RUA-Arena-Assets</a>:</p>
+<p>The portable OpenUSD simulation asset bundle (~19 GB, 7,348 files covering all 4 robots, 8 scenes, 118 tabletop objects, RoboDojo rigid tools/drinkware, articulated containers, and HDRI maps) is hosted publicly on Hugging Face at <a href="https://huggingface.co/datasets/XingwuZhang/RUA-Arena-Assets" target="_blank" rel="noopener">XingwuZhang/RUA-Arena-Assets</a>:</p>
 <pre><code>pip install -U huggingface_hub
 hf download XingwuZhang/RUA-Arena-Assets --repo-type dataset --local-dir ./rua_assets
 export RUA_ASSETS_ROOT=\$(pwd)/rua_assets</code></pre>

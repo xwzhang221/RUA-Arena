@@ -318,6 +318,13 @@ window.RUA_DATA = {
       transferBehavior: "Consults the saved rules to decide when and how to act." }
   ],
 
+  communityHarnesses: [
+    { id: "uni_mapx_arena", name: "Uni-MapX-Arena", mech: "Dual-role planner and offline-verified skill editor", artifact: "strategy.md + skills.py", perc: "Custom RGB-Only (DA3-GIANT + SAM 3)", ref: "Track B", url: "https://github.com/zhaolin-Sun-AI/Uni-MapX-Arena", issueUrl: "https://github.com/xwzhang221/RUA-Arena/issues/7", community: true,
+      color: "#3730A3", shape: "diamond", costProfile: "Isolated bubblewrap notebook + Dev RGB replay skill editor.",
+      practiceBehavior: "Revises strategy.md and skills.py from binary Dev verdicts and offline RGB replay.",
+      transferBehavior: "Executes SHA-256 frozen skills in a single autonomous rollout with zero test-time writes." }
+  ],
+
   embodiments: [
     { name: "Franka Panda", role: "Dev + OOD", layouts: 191, dof: "7-DoF · Parallel Jaw" },
     { name: "UR5e", role: "OOD Only", layouts: 77, dof: "6-DoF" },
@@ -365,10 +372,12 @@ window.RUA_DATA = {
       label: "Gemini 4 Neon",
       provider: "google",
       org: "Google",
-      pill: "30/30 · 1,470 eps",
+      pill: "30/30 (8 harnesses)",
       isPilot: false,
-      status: "Complete 30-task sweep across all 7 official harnesses (1,470/1,470 episodes; 55 physically invalid passes rejected). Reveals clear backbone–harness interaction: ENPIRE leads both untimed OOD SR (48.3%) and AT-SR(600) (20.3 all-split / 19.8 OOD), RoboRSI collapses from #2 untimed (46.1%) to #5 (AT-SR 8.8), and SEEK/ASPIRE suffer negative transfer below Zero-Shot (24.4%).",
+      status: "Complete 30-task sweep across 7 official paper harnesses (1,470 episodes) plus 1 audited Track B community submission (Uni-MapX-Arena, Custom RGB-Only DA3-GIANT + SAM 3). Uni-MapX-Arena leads Neon at 62.2% OOD SR and 41.0 OOD / 42.4 all-split AT-SR(600); among the 7 official baselines, ENPIRE leads OOD SR (48.3%) and AT-SR(600) (20.3 all-split / 19.8 OOD).",
       rows: [
+        { id: "uni_mapx_arena", dev: 63.3, scene: 60.0, object: 53.3, task: 73.3, instr: 66.7, emb: 63.3, comp: 56.7, ood: 62.2, score: 69.7, gap: 1.1, drsi: 37.8,
+          allSr: 62.4, avgWall: 263.6, passWall: 195.8, oodWall: 280.0, secPerStep: 9.8, sr180: 31.4, sr240: 42.4, sr300: 53.3, sr450: 60.5, at300: 24.6, at600: 42.4, at600Ood: 41.0, timeSpl: 48.3, timeSplOod: 46.7, tts: 423, partialTag: "Track B" },
         { id: "enpire", dev: 50.0, scene: 53.3, object: 50.0, task: 40.0, instr: 63.3, emb: 56.7, comp: 26.7, ood: 48.3, score: 58.1, gap: 1.7, drsi: 23.9,
           allSr: 48.6, avgWall: 424.5, passWall: 354.4, oodWall: 427.0, secPerStep: 15.3, sr180: 4.3, sr240: 10.5, sr300: 19.5, sr450: 37.1, at300: 4.6, at600: 20.3, at600Ood: 19.8, timeSpl: 24.6, timeSplOod: 24.2, tts: 874 },
         { id: "roborsi", dev: 46.7, scene: 50.0, object: 40.0, task: 43.3, instr: 50.0, emb: 50.0, comp: 43.3, ood: 46.1, score: 55.1, gap: 0.6, drsi: 21.7,
@@ -427,6 +436,7 @@ window.RUA_DATA = {
   timeCurvesNeon: {
     times: [60, 120, 180, 240, 300, 360, 420, 480, 540, 600],
     series: [
+      { id: "uni_mapx_arena", label: "Uni-MapX-Arena", dashed: false, vals: [3.8, 21.0, 31.4, 42.4, 53.3, 59.0, 60.5, 61.4, 61.4, 61.4] },
       { id: "enpire", label: "ENPIRE", dashed: false, vals: [0.0, 0.0, 4.3, 10.5, 19.5, 28.6, 32.4, 41.0, 44.3, 45.7] },
       { id: "embodiedevo", label: "EmbodiedEvo", dashed: false, vals: [0.0, 1.4, 6.2, 10.5, 17.6, 27.6, 34.3, 36.2, 39.5, 41.0] },
       { id: "rpent", label: "RPent", dashed: false, vals: [0.0, 0.0, 0.5, 2.9, 11.9, 21.9, 29.0, 34.8, 38.6, 40.0] },
@@ -438,6 +448,7 @@ window.RUA_DATA = {
   },
 
   armSplitRows: [
+    { id: "uni_mapx_arena", gpt63S: null, gpt63D: null, neonS: 50.0, neonD: 74.4, lunaS: null, lunaD: null, partialTag: "Track B" },
     { id: "zero_shot", gpt63S: 18.9, gpt63D: 7.8, neonS: 30.0, neonD: 18.9, lunaS: 1.1, lunaD: 2.2 },
     { id: "rpent", gpt63S: 65.6, gpt63D: 68.9, neonS: 41.1, neonD: 41.1, lunaS: 1.1, lunaD: 0.0 },
     { id: "enpire", gpt63S: 57.8, gpt63D: 55.6, neonS: 38.9, neonD: 57.8, lunaS: 0.0, lunaD: 1.1 },
