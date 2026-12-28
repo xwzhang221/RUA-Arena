@@ -407,7 +407,7 @@ function inspect() {
 }
 const harnessIcons = {
   zero_shot: 'bot', rpent: 'notebook', enpire: 'python', aspire: 'puzzle',
-  embodiedevo: 'code', roborsi: 'route', seek: 'database', uni_mapx_arena: 'code'
+  embodiedevo: 'code', roborsi: 'route', seek: 'database', uni_mapx_arena: 'uni_mapx'
 };
 stages.forEach(button => button.onclick = () => { activeStage = button; inspect(); });
 choices('#harnesses', data.harnesses.map(h => `${cicon(harnessIcons[h.id] || 'bot', 16)}${h.name}`), i => { harness = data.harnesses[i]; inspect(); }, data.harnesses.indexOf(harness));
@@ -898,10 +898,14 @@ const models = Object.entries(data.leaderboard);
 const allHarnesses = [...data.harnesses, ...(data.communityHarnesses || [])];
 const harnessById = id => allHarnesses.find(h => h.id === id);
 const hLabel = h => {
+  const tip = h.affiliations ? `${h.name} (${h.affiliations})` : h.name;
   const nameHtml = h.url
-    ? `<a href="${h.url}" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;text-decoration-color:rgba(0,0,0,.25);text-underline-offset:2px">${h.name}</a>`
+    ? `<a href="${h.url}" target="_blank" rel="noopener" title="${tip}" style="color:inherit;text-decoration:underline;text-decoration-color:rgba(0,0,0,.25);text-underline-offset:2px">${h.name}</a>`
     : h.name;
-  return `<span class="h-cell">${cicon(harnessIcons[h.id] || 'code', 15)}${nameHtml}</span>`;
+  const paperHtml = h.paperUrl
+    ? ` <a href="${h.paperUrl}" target="_blank" rel="noopener" title="${h.paperTitle || h.ref || 'Paper'} (${h.affiliations || ''})" class="partial-tag" style="text-decoration:none;margin-left:4px">arXiv</a>`
+    : '';
+  return `<span class="h-cell">${cicon(harnessIcons[h.id] || 'code', 15)}${nameHtml}${paperHtml}</span>`;
 };
 const fmtNum = (v, suffix = '', signed = false) => {
   if (v === null || v === undefined) return '—';
@@ -1089,7 +1093,7 @@ function drawProfileChart(modelKey) {
     <path class="split-line" d="M119 32V198"/>
     <path class="axis-line" d="M52 42V194H524"/>
     ${cols}
-    <text class="tick" x="288" y="238" text-anchor="middle">${modelKey === 'gpt63' ? 'Scene reaches 83.3%; Compositional (5-in-1) is hardest (10.0–60.0%)' : (modelKey === 'neon' ? 'Neon 30-task suite: Uni-MapX-Arena (Track B) leads at 62.2% OOD SR; ENPIRE leads paper baselines (48.3%)' : 'GPT-6-Luna (1,470 eps) stalls below 7% across every split')}</text>`;
+    <text class="tick" x="288" y="238" text-anchor="middle">${modelKey === 'gpt63' ? 'Scene reaches 83.3%; Compositional (5-in-1) is hardest (10.0–60.0%)' : (modelKey === 'neon' ? 'Neon 30-task suite: Uni-MapX (Track B) leads at 62.2% OOD SR; ENPIRE leads paper baselines (48.3%)' : 'GPT-6-Luna (1,470 eps) stalls below 7% across every split')}</text>`;
 }
 
 function rebuildParetoLegend(modelKey) {
@@ -1219,7 +1223,7 @@ function showBoard(index) {
     type = 'cost-board';
     const rows = data.leaderboard.neon.rows.slice().sort((a, b) => b.at600 - a.at600);
     const best = bestMap(rows, timeCols);
-    status = 'Gemini 4 Neon time-aware leaderboard (30 tasks, 210 all-split eps/harness, ranked by AT-SR(600)). Uni-MapX-Arena (Track B community) leads AT-SR(600) (42.4) and Time-SPL (48.3) with 263.6s avg wall; among the 7 official paper baselines, ENPIRE leads AT-SR(600) (20.3) and Time-SPL (24.6).';
+    status = 'Gemini 4 Neon time-aware leaderboard (30 tasks, 210 all-split eps/harness, ranked by AT-SR(600)). Uni-MapX (Track B community; ZJU, UniX AI, Yale) leads AT-SR(600) (42.4) and Time-SPL (48.3) with 263.6s avg wall; among the 7 official paper baselines, ENPIRE leads AT-SR(600) (20.3) and Time-SPL (24.6).';
     head = `<tr>${headers(['Harness', ...timeCols.map(c => c.label)])}</tr>`;
     body = rows.map(row => {
       const tag = row.partialTag ? `<span class="partial-tag">${row.partialTag}</span>` : '';
@@ -1229,7 +1233,7 @@ function showBoard(index) {
     type = 'arm-board';
     const armCols = models.flatMap(([k]) => [{ key: k + 'S' }, { key: k + 'D' }]);
     const best = bestMap(data.armSplitRows, armCols);
-    status = 'Single-arm vs. bimanual OOD Macro SR (%) across all 30 task families (15 families = 90 OOD eps each). On Neon, Uni-MapX-Arena (Track B community) reaches 50.0% single-arm and 74.4% bimanual OOD SR; among official baselines, EmbodiedEvo leads Astra bimanual (78.9%) and ENPIRE leads Neon bimanual (57.8%).';
+    status = 'Single-arm vs. bimanual OOD Macro SR (%) across all 30 task families (15 families = 90 OOD eps each). On Neon, Uni-MapX (Track B community; ZJU, UniX AI, Yale) reaches 50.0% single-arm and 74.4% bimanual OOD SR; among official baselines, EmbodiedEvo leads Astra bimanual (78.9%) and ENPIRE leads Neon bimanual (57.8%).';
     head = `<tr><th rowspan="2" scope="col">Harness</th>${models.map(([, m]) =>
       `<th colspan="2" scope="colgroup"><span class="board-tab">${providerBadge(m.provider, true)}${m.label}</span></th>`).join('')}</tr>
       <tr>${headers(models.flatMap(() => ['Single-Arm', 'Bimanual']))}</tr>`;

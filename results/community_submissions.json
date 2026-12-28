@@ -4,8 +4,17 @@
     {
       "id": "uni-mapx-arena-neon-20261228",
       "track": "Track B",
+      "display_name": "Uni-MapX",
       "harness": "Uni-MapX-Arena",
       "author": "zhaolin-Sun-AI",
+      "affiliations": [
+        "Zhejiang University (ZJU)",
+        "UniX AI",
+        "Yale University"
+      ],
+      "paper_title": "Uni-MapX: Metric Point Clouds as Shared State for Robot-Use Agents",
+      "paper_url": "https://arxiv.org/abs/2612.22483",
+      "project_repo_url": "https://github.com/zhaolin-Sun-AI/Uni-MapX",
       "repo_url": "https://github.com/zhaolin-Sun-AI/Uni-MapX-Arena",
       "repo_commit": "35e68063bdb385cea8c817eea6b0328df628b648",
       "adapter_pr": "https://github.com/xwzhang221/RUA-Arena/pull/6",
