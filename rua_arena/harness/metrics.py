@@ -81,10 +81,13 @@ def summarize_records(records: list[EpisodeRecord], zero_shot_ood: float | None 
 
 def load_jsonl(path: Path) -> list[EpisodeRecord]:
     out = []
-    for line in path.read_text().splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
         d = json.loads(line)
+        # eval-custom also writes audit metadata. Keep the scoring schema strict for other fields.
+        for key in ("effort", "layout_hash", "freeze_verified"):
+            d.pop(key, None)
         out.append(EpisodeRecord(**d))
     return out
 
