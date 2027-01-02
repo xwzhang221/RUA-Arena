@@ -18,6 +18,7 @@ from rua_arena.harness.harness_api import (
     run_task_with_harness,
     unfreeze_for_cleanup,
 )
+from rua_arena.harness.metrics import load_jsonl
 from rua_arena.harness.model_backends import (
     build_anthropic_payload,
     build_openai_chat_payload,
@@ -116,6 +117,10 @@ def test_custom_harness_lifecycle_and_freeze_enforcement() -> None:
         assert sim.eval_flags[2:] == [False] * 7
         assert len(recs) == 7
         assert all(r["freeze_verified"] for r in recs)
+
+        # The scorer must read the same file as the submission auditor.
+        scored = load_jsonl(tmp / "H03_unfold_basket" / "results.jsonl")
+        assert [(r.subset, r.success, r.steps) for r in scored] == [(s, True, 10) for s in CANONICAL_SPLITS]
 
         # Partial submission audit should PASS on this cleanly generated task directory
         rep = validate_submission(tmp, allow_partial=True)
